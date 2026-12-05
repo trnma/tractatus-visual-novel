@@ -20,7 +20,15 @@ namespace TractatusVN
             Fonts.Init();
             Book.Load();
             if (args.Length == 2 && args[0] == "--render") { GameForm.RenderTests(args[1]); return; }
+            if (args.Length == 2 && args[0] == "--audio")
+            {
+                Directory.CreateDirectory(args[1]);
+                File.WriteAllText(Path.Combine(args[1], "audio_log.txt"), Audio.RenderTests(args[1]));
+                return;
+            }
+            Audio.Start();
             Application.Run(new GameForm());
+            Audio.Stop();
         }
     }
 
@@ -125,6 +133,7 @@ namespace TractatusVN
 
             savePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TractatusVN", "save.txt");
             LoadSave();
+            Audio.SetMusic(0);   // the study theme plays under the title screen
 
             timer.Interval = 15;
             timer.Tick += (s, e) => Tick();
@@ -144,6 +153,9 @@ namespace TractatusVN
                 sb.AppendLine("ladder=" + (ladderThrown ? 1 : 0));
                 sb.AppendLine("ending=" + (endingSeen ? 1 : 0));
                 sb.AppendLine("speed=" + speedIdx);
+                sb.AppendLine("music=" + Audio.MusicLevel);
+                sb.AppendLine("sfx=" + Audio.SfxLevel);
+                sb.AppendLine("muted=" + (Audio.Muted ? 1 : 0));
                 sb.AppendLine("read=" + string.Join(",", new List<string>(read).ToArray()));
                 File.WriteAllText(savePath, sb.ToString(), Encoding.UTF8);
             }
@@ -164,6 +176,9 @@ namespace TractatusVN
                     else if (k == "ladder") ladderThrown = v == "1";
                     else if (k == "ending") endingSeen = v == "1";
                     else if (k == "speed") { int.TryParse(v, out speedIdx); speedIdx = Math.Max(0, Math.Min(3, speedIdx)); }
+                    else if (k == "music") { int m; if (int.TryParse(v, out m)) Audio.MusicLevel = Math.Max(0, Math.Min(3, m)); }
+                    else if (k == "muted") Audio.Muted = v == "1";
+                    else if (k == "sfx") { int m; if (int.TryParse(v, out m)) Audio.SfxLevel = Math.Max(0, Math.Min(3, m)); }
                     else if (k == "read") foreach (string n in v.Split(',')) if (Book.ByNum.ContainsKey(n)) read.Add(n);
                 }
                 ladderFall = ladderThrown ? 1f : 0f;
@@ -232,10 +247,14 @@ namespace TractatusVN
 
         void SetChapter(int c)
         {
+            Audio.SetMusic(c);
             if (c == chapter) return;
             chapter = c;
             chapterFade = 0;
         }
+
+        // remembers which button the mouse was over, so the hover tick plays once per button
+        string hoverNow, hoverLast;
 
         // =============================================================== flow
 
@@ -249,6 +268,7 @@ namespace TractatusVN
             queue.Clear();
             chapter = shownChapter = 0;
             chapterFade = 1;
+            Audio.SetMusic(0);
             EnqueueAnton(Script.Intro, null);
             queue.Enqueue(new Beat
             {
@@ -284,7 +304,8 @@ namespace TractatusVN
             queue.Clear();
             beat = null;
             cur = p;
-            read.Add(p.Num);
+            // a proposition read for the first time adds a rung to the ladder
+            Audio.Play(read.Add(p.Num) && !ladderThrown ? Sfx.Rung : Sfx.Page);
             SetChapter(p.Top);
             Save();
 
@@ -376,6 +397,7 @@ namespace TractatusVN
             ladderThrown = true;
             ladderFall = 0.001f;
             mapOpen = false;
+            Audio.Play(Sfx.LadderFall);
             Save();
         }
 
@@ -388,6 +410,7 @@ namespace TractatusVN
             stillT = 0;
             dotsT = 99;
             antonExpr = Expr.Closed;
+            Audio.SetMusic(-1, 6f);   // the music goes quiet along with everything else
         }
 
         void OpenMap()
@@ -415,6 +438,7 @@ namespace TractatusVN
             queue.Clear();
             chapter = 0;
             chapterFade = 0;
+            Audio.SetMusic(0);
         }
 
         void ToggleFullscreen()
@@ -465,6 +489,7 @@ namespace TractatusVN
                 if (silenceT > 10 && stillT > 10)
                 {
                     screen = Screen.Ending;
+                    Audio.Play(Sfx.Bell);
                     endingT = 0;
                     endingSeen = true;
                     Save();
@@ -518,6 +543,7 @@ namespace TractatusVN
             base.OnKeyDown(e);
             Keys k = e.KeyCode;
             if (k == Keys.F11 || (k == Keys.Enter && e.Alt)) { ToggleFullscreen(); return; }
+            if (k == Keys.S && !e.Control && !e.Alt) { ToggleMute(); return; }
             if (screen == Screen.Silence) { Disturb(); return; }
             if (screen == Screen.Ending) { if (endingT > 3) ToTitle(); return; }
 
@@ -529,7 +555,7 @@ namespace TractatusVN
                 else if (k == Keys.Up || k == Keys.PageUp) { mapScroll -= k == Keys.Up ? 26 : 400; ClampMapScroll(); }
                 return;
             }
-            if (menuOpen) { if (k == Keys.Escape) menuOpen = false; return; }
+            if (menuOpen) { if (k == Keys.Escape) { menuOpen = false; Audio.Play(Sfx.Menu); } return; }
 
             if (screen == Screen.Title)
             {
@@ -538,7 +564,7 @@ namespace TractatusVN
             }
 
             if (hideUI) { hideUI = false; return; }
-            if (k == Keys.Escape) { menuOpen = true; return; }
+            if (k == Keys.Escape) { menuOpen = true; Audio.Play(Sfx.Menu); return; }
             if (k == Keys.H) { hideUI = true; return; }
             if (k == Keys.M) { OpenMap(); return; }
             if ((k == Keys.Back || k == Keys.Left) && cur != null && !ladderThrown)
@@ -553,7 +579,7 @@ namespace TractatusVN
                 if (k == Keys.Space || k == Keys.Enter || k == Keys.Right) idx = 0;
                 else if (k >= Keys.D1 && k <= Keys.D9) idx = k - Keys.D1;
                 else if (k >= Keys.NumPad1 && k <= Keys.NumPad9) idx = k - Keys.NumPad1;
-                if (idx >= 0 && idx < beat.Choices.Count) beat.Choices[idx].Act();
+                if (idx >= 0 && idx < beat.Choices.Count) { Audio.Play(Sfx.Choose); beat.Choices[idx].Act(); }
                 return;
             }
             if (k == Keys.Space || k == Keys.Enter || k == Keys.Right || k == Keys.PageDown) Advance();
@@ -606,6 +632,7 @@ namespace TractatusVN
             using (var p = Round(r, 10)) using (var pen = new Pen(A(Color.FromArgb(243, 211, 139), hover ? 0.9f : 0.35f), 1.5f)) g.DrawPath(pen, p);
             float w = Measure(label, f);
             Txt(g,label, f, enabled ? Color.FromArgb(243, 238, 230) : Color.FromArgb(120, 120, 120), r.X + (r.Width - w) / 2, r.Y + (r.Height - f.Size * 1.3f) / 2);
+            if (hover) hoverNow = "button" + label;
             if (enabled) hits.Add(new Hit { R = r, A = act });
             return hover;
         }
@@ -747,6 +774,7 @@ namespace TractatusVN
             g.InterpolationMode = InterpolationMode.Bilinear;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             hits = new List<Hit>();
+            hoverNow = null;
 
             switch (screen)
             {
@@ -757,6 +785,8 @@ namespace TractatusVN
             }
             if (mapOpen) PaintMap(g);
             if (menuOpen) PaintMenu(g);
+            if (!testMode && hoverNow != null && hoverNow != hoverLast) Audio.Play(Sfx.Hover);
+            hoverLast = hoverNow;
         }
 
         void PaintBackground(Graphics g, float white)
@@ -807,6 +837,7 @@ namespace TractatusVN
             Txt(g,"Text: Ludwig Wittgenstein, Tractatus Logico-Philosophicus (1921); English translation by C. K. Ogden (1922), via Project Gutenberg eBook #5740.",
                 fUiSmall, Color.FromArgb(150, 150, 150), 40, 686);
             Txt(g,"F11 fullscreen", fUiSmall, Color.FromArgb(120, 120, 120), 1150, 686);
+            MuteButton(g, 1228, 642, Color.FromArgb(170, 170, 170));
         }
 
         void PaintGame(Graphics g)
@@ -829,8 +860,9 @@ namespace TractatusVN
             Txt(g,chap, fUiSmall, hud, 1260 - Measure(chap, fUiSmall), 14);
             string prog = (ladderThrown ? "ladder thrown away" : "rungs climbed  " + read.Count + " / " + Book.Props.Count);
             Txt(g, prog, fUiSmall, hud, 1260 - Measure(prog, fUiSmall), 34);
-            string keys = "Space next · M tree · ← back · H hide · Esc menu";
+            string keys = "Space next · M tree · ← back · H hide · S sound · Esc menu";
             Txt(g, keys, fUiSmall, Color.FromArgb(LightChapter ? 150 : 110, hud), 1260 - Measure(keys, fUiSmall), 54);
+            MuteButton(g, 1228, 80, hud);
 
             if (beat == null) return;
 
@@ -841,6 +873,41 @@ namespace TractatusVN
                 PaintChoices(g);
             }
             else PaintTextBox(g, beat, false);
+        }
+
+        void ToggleMute()
+        {
+            if (!Audio.Available) return;
+            Audio.Muted = !Audio.Muted;
+            if (!Audio.Muted) Audio.Play(Sfx.Choose);
+            Save();
+        }
+
+        // small speaker icon; sound waves when on, a cross when muted. Click toggles mute (same as S).
+        void MuteButton(Graphics g, float x, float y, Color c)
+        {
+            if (!Audio.Available && !testMode) return;
+            var r = new RectangleF(x, y, 32, 28);
+            bool hover = r.Contains(mouse);
+            if (hover) { hoverNow = "mute"; c = Color.FromArgb(243, 211, 139); }
+            hits.Add(new Hit { R = r, A = ToggleMute });
+            float cx = x + 4, cy = y + 14;
+            using (var b = new SolidBrush(c))
+                g.FillPolygon(b, new[] { new PointF(cx, cy - 4), new PointF(cx + 5, cy - 4), new PointF(cx + 12, cy - 10),
+                                         new PointF(cx + 12, cy + 10), new PointF(cx + 5, cy + 4), new PointF(cx, cy + 4) });
+            using (var pen = new Pen(c, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                if (Audio.Muted)
+                {
+                    g.DrawLine(pen, cx + 17, cy - 5, cx + 26, cy + 5);
+                    g.DrawLine(pen, cx + 26, cy - 5, cx + 17, cy + 5);
+                }
+                else
+                {
+                    g.DrawArc(pen, cx + 8, cy - 6, 12, 12, -50, 100);
+                    g.DrawArc(pen, cx + 6, cy - 11, 22, 22, -50, 100);
+                }
+            }
         }
 
         Beat lastTextBeat;
@@ -902,7 +969,8 @@ namespace TractatusVN
                     Txt(g,sub, fChoiceSub, Color.FromArgb(180, 220, 214, 200), x + 50, y + 36);
                 }
                 Choice c = list[i];
-                hits.Add(new Hit { R = r, A = () => c.Act() });
+                if (hover) hoverNow = "choice" + i + list[i].Label;
+                hits.Add(new Hit { R = r, A = () => { Audio.Play(Sfx.Choose); c.Act(); } });
                 y += h + gap;
             }
         }
@@ -1002,6 +1070,8 @@ namespace TractatusVN
             Button(g, new RectangleF(x, y, 380, 50), "Resume", fChoice, () => menuOpen = false, true); y += 62;
             Button(g, new RectangleF(x, y, 380, 50), "The tree of propositions", fChoice, OpenMap, !ladderThrown); y += 62;
             Button(g, new RectangleF(x, y, 380, 50), "Text speed:  " + SpeedNames[speedIdx], fChoice, () => { speedIdx = (speedIdx + 1) % 4; Save(); }, true); y += 62;
+            Button(g, new RectangleF(x, y, 185, 50), "Music:  " + Audio.LevelNames[Audio.MusicLevel], fChoice, () => { Audio.MusicLevel = (Audio.MusicLevel + 1) % 4; Save(); }, Audio.Available);
+            Button(g, new RectangleF(x + 195, y, 185, 50), "Sound:  " + Audio.LevelNames[Audio.SfxLevel], fChoice, () => { Audio.SfxLevel = (Audio.SfxLevel + 1) % 4; Audio.Play(Sfx.Choose); Save(); }, Audio.Available); y += 62;
             Button(g, new RectangleF(x, y, 380, 50), "Fullscreen  (F11)", fChoice, ToggleFullscreen, true); y += 62;
             Button(g, new RectangleF(x, y, 380, 50), "Save and return to title", fChoice, ToTitle, true); y += 62;
             Button(g, new RectangleF(x, y, 380, 50), "Quit", fChoice, () => { Save(); Close(); }, true);

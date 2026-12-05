@@ -12,6 +12,7 @@ The player character, Anton, reads the book and comments on it.
 - **The book is the branching structure.** After each proposition you choose where to go next: into its remarks (2.1 → 2.11), past the whole branch, back up to what it remarks on, or open the tree and jump to any number.
 - **The ladder** on the left gains a rung for every proposition you read. At 6.54 you choose whether to throw it away. Once it's gone there is no map and no way back.
 - **Silence.** Proposition 7 offers no choices. To finish the game you have to do nothing at all for ten seconds.
+- **Music and sound** are generated in code as the game runs (no audio files): each of the seven chapters has its own slowly changing theme, and the music fades out at proposition 7.
 - Progress saves automatically to `%APPDATA%\TractatusVN\save.txt`.
 
 | Key | Action |
@@ -21,7 +22,8 @@ The player character, Anton, reads the book and comments on it.
 | M | tree of propositions |
 | ← / Backspace | previous proposition |
 | H / right-click | hide the text box |
-| Esc | menu (text speed, fullscreen, save & quit) |
+| S / speaker icon | mute or unmute all sound |
+| Esc | menu (text speed, music and sound volume, fullscreen, save & quit) |
 | F11 | fullscreen |
 
 ## Building
@@ -30,6 +32,7 @@ The player character, Anton, reads the book and comments on it.
 powershell -ExecutionPolicy Bypass -File build.ps1            # compile dist\Tractatus.exe
 powershell -ExecutionPolicy Bypass -File build.ps1 -Convert   # also regenerate the text from the TeX source
 dist\Tractatus.exe --render shots                             # render test screenshots of key scenes to .\shots
+dist\Tractatus.exe --audio sound                              # render each chapter theme and sound effect to WAV, with levels in audio_log.txt
 ```
 
 | Path | What it is |
@@ -40,6 +43,7 @@ dist\Tractatus.exe --render shots                             # render test scre
 | `src/TextLayout.cs` | word wrapping, italics, logic symbols, tables, pagination, typewriter reveal |
 | `src/Art.cs` | the character, seven chapter backgrounds, the ladder, the redrawn figures (all drawn in code) |
 | `src/Script.cs` | Anton's lines (original writing) |
+| `src/Audio.cs` | the synthesizer: chapter themes, sound effects, mixer, waveOut playback |
 | `src/GameForm.cs` | game flow, choices, map, ladder and silence endings, saving, input |
 
 ## Text and rights
