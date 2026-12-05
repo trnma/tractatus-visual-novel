@@ -1,0 +1,4 @@
+* text=auto
+*.png binary
+*.tex text eol=lf
+data/*.txt text eol=lf

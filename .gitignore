@@ -1,0 +1,8 @@
+# build output (the .exe is attached to GitHub Releases instead)
+dist/
+shots/
+*.pdb
+
+# Python
+__pycache__/
+*.pyc
