@@ -6,3 +6,7 @@ shots/
 # Python
 __pycache__/
 *.pyc
+
+# itch.io uploader and staging
+tools/butler/
+itch/

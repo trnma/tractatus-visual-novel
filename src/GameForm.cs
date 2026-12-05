@@ -697,6 +697,40 @@ namespace TractatusVN
             f.screen = Screen.Ending; f.endingT = 6; f.Shot(dir, "25_ending");
             f.screen = Screen.Game; f.chapter = 5; f.menuOpen = true; f.Settle(); f.Shot(dir, "26_menu");
             File.WriteAllText(Path.Combine(dir, "log.txt"), log.ToString());
+            f.Cover(Path.Combine(dir, "cover_630x500.png"));
+        }
+
+        /// <summary>Store-page cover (itch.io asks for 630x500).</summary>
+        void Cover(string path)
+        {
+            using (var bmp = new Bitmap(630, 500))
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.AntiAlias;
+                float s = 500f / 720f;
+                var st = g.Save();
+                g.TranslateTransform(-150, 0);
+                g.ScaleTransform(s, s);
+                Art.DrawBackground(g, 0, 2, 0);
+                Art.DrawCharacter(g, 1030, Expr.Think, false, 0, 1f, 1f);
+                g.Restore(st);
+                using (var b = new LinearGradientBrush(new RectangleF(0, 0, 400, 500), Color.FromArgb(225, 8, 8, 12), Color.FromArgb(0, 8, 8, 12), 0f))
+                    g.FillRectangle(b, 0, 0, 400, 500);
+                using (var ft = new Font(Fonts.SerifName, 54, GraphicsUnit.Pixel))
+                    Txt(g, "TRACTATUS", ft, Color.FromArgb(243, 238, 230), 28, 58);
+                using (var fs = new Font(Fonts.SerifName, 19, FontStyle.Italic, GraphicsUnit.Pixel))
+                {
+                    Txt(g, "Logico-Philosophicus", fs, Color.FromArgb(243, 211, 139), 31, 122);
+                    Txt(g, "a visual novel", fs, Color.FromArgb(243, 211, 139), 31, 146);
+                }
+                using (var fq = new Font(Fonts.SerifName, 17, FontStyle.Italic, GraphicsUnit.Pixel))
+                {
+                    Txt(g, "“Whereof one cannot speak,", fq, Color.FromArgb(215, 215, 215), 31, 400);
+                    Txt(g, "thereof one must be silent.”", fq, Color.FromArgb(215, 215, 215), 37, 422);
+                }
+                bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            }
         }
 
         void PaintAll(Graphics g, int width, int height)
