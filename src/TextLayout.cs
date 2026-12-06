@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Text;
 
@@ -8,7 +9,7 @@ namespace TractatusVN
 {
     enum FK { Serif, SerifItalic, Math, Sans, SansItalic, Mono, MonoMath }
 
-    class Item { public string Text; public FK Font; public float X; }
+    class Item { public string Text; public FK Font; public float X; public bool Space; /* a word space comes before it */ }
 
     class Line
     {
@@ -199,6 +200,7 @@ namespace TractatusVN
                     x = 0; gap = 0;
                 }
                 x += gap;
+                if (segs.Count > 0) segs[0].Space = !glue;
                 foreach (Item it in segs)
                 {
                     it.X = x;
@@ -240,20 +242,23 @@ namespace TractatusVN
             return pages;
         }
 
-        /// <summary>Draw a page, revealing only the first <paramref name="budget"/> characters.</summary>
-        public static void Draw(Graphics g, Page page, float x0, float y0, int budget, Color color, Action<Graphics, string, RectangleF> drawFigure)
+        const float Soft = 10f;   // characters over which newly revealed text fades in
+
+        /// <summary>Draw a page, revealing the first <paramref name="budget"/> characters; the last few fade in softly.</summary>
+        public static void Draw(Graphics g, Page page, float x0, float y0, float budget, Color color, Action<Graphics, string, RectangleF> drawFigure)
         {
             float y = y0;
+            float pos = 0;   // characters before the current item
             using (var br = new SolidBrush(color))
             {
                 foreach (Line l in page.Lines)
                 {
                     y += l.Gap;
-                    if (budget <= 0) break;
+                    if (pos >= budget) break;
                     if (l.Figure != null)
                     {
                         drawFigure(g, l.Figure, new RectangleF(x0, y, 1080, l.H));
-                        budget -= 1;
+                        pos += 1;
                         y += l.H;
                         continue;
                     }
@@ -261,11 +266,30 @@ namespace TractatusVN
                     float baseline = y + (mono ? Fonts.Ascent[(int)FK.Mono] : Fonts.Ascent[(int)FK.Serif]);
                     foreach (Item it in l.Items)
                     {
-                        if (budget <= 0) break;
-                        string t = it.Text.Length <= budget ? it.Text : it.Text.Substring(0, budget);
-                        budget -= it.Text.Length;
-                        float ty = baseline - Fonts.Ascent[(int)it.Font];
-                        g.DrawString(t, Fonts.F[(int)it.Font], br, x0 + it.X, ty, Fonts.Typo);
+                        if (pos >= budget) break;
+                        float local = budget - pos;
+                        pos += it.Text.Length;
+                        Font f = Fonts.F[(int)it.Font];
+                        float tx = x0 + it.X, ty = baseline - Fonts.Ascent[(int)it.Font];
+                        if (local >= it.Text.Length + Soft) { g.DrawString(it.Text, f, br, tx, ty, Fonts.Typo); continue; }
+
+                        // fading edge: solid up to (local - Soft) characters, transparent at local
+                        int n = Math.Min(it.Text.Length, (int)Math.Ceiling(local));
+                        string t = it.Text.Substring(0, n);
+                        float em = f.Size * 0.5f;
+                        float wFull = (int)local > 0 ? g.MeasureString(it.Text.Substring(0, Math.Min(n, (int)local)), f, PointF.Empty, Fonts.Typo).Width : 0;
+                        float xb = tx + wFull + (local - Math.Min(n, (int)local)) * em;
+                        float xa = xb - Soft * em;
+                        float x1 = tx + 2000;
+                        var rect = new RectangleF(xa - 2000, ty, x1 - (xa - 2000), 10);
+                        using (var lg = new LinearGradientBrush(rect, color, color, 0f))
+                        {
+                            var cb = new ColorBlend(4);
+                            cb.Colors = new[] { color, color, Color.FromArgb(0, color), Color.FromArgb(0, color) };
+                            cb.Positions = new[] { 0f, 2000f / rect.Width, (xb - rect.X) / rect.Width, 1f };
+                            lg.InterpolationColors = cb;
+                            g.DrawString(t, f, lg, tx, ty, Fonts.Typo);
+                        }
                     }
                     y += l.H;
                 }

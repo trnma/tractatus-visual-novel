@@ -20,6 +20,7 @@ namespace TractatusVN
             Fonts.Init();
             Book.Load();
             if (args.Length == 2 && args[0] == "--render") { GameForm.RenderTests(args[1]); return; }
+            if (args.Length == 2 && args[0] == "--voicelist") { GameForm.VoiceList(args[1]); return; }
             if (args.Length == 2 && args[0] == "--audio")
             {
                 Directory.CreateDirectory(args[1]);
@@ -27,7 +28,9 @@ namespace TractatusVN
                 return;
             }
             Audio.Start();
+            Voice.Start();
             Application.Run(new GameForm());
+            Voice.Shutdown();
             Audio.Stop();
         }
     }
@@ -66,6 +69,7 @@ namespace TractatusVN
         bool ladderThrown, endingSeen;
         float ladderFall = 1f;       // 0..1 while falling; 1 = gone (or never shown)
         int speedIdx = 1;
+        Beat spokenBeat; int spokenPage = -1; float voiceRate;   // what the voice-over last started reading
         static readonly float[] Speeds = { 30, 60, 130, 1e6f };
         static readonly string[] SpeedNames = { "Slow", "Normal", "Fast", "Instant" };
 
@@ -153,6 +157,7 @@ namespace TractatusVN
                 sb.AppendLine("ladder=" + (ladderThrown ? 1 : 0));
                 sb.AppendLine("ending=" + (endingSeen ? 1 : 0));
                 sb.AppendLine("speed=" + speedIdx);
+                sb.AppendLine("voice=" + Voice.Mode);
                 sb.AppendLine("music=" + Audio.MusicLevel);
                 sb.AppendLine("sfx=" + Audio.SfxLevel);
                 sb.AppendLine("muted=" + (Audio.Muted ? 1 : 0));
@@ -175,6 +180,7 @@ namespace TractatusVN
                     if (k == "current" && Book.ByNum.ContainsKey(v)) cur = Book.ByNum[v];
                     else if (k == "ladder") ladderThrown = v == "1";
                     else if (k == "ending") endingSeen = v == "1";
+                    else if (k == "voice") { int m; if (int.TryParse(v, out m)) Voice.Mode = Math.Max(0, Math.Min(2, m)); }
                     else if (k == "speed") { int.TryParse(v, out speedIdx); speedIdx = Math.Max(0, Math.Min(3, speedIdx)); }
                     else if (k == "music") { int m; if (int.TryParse(v, out m)) Audio.MusicLevel = Math.Max(0, Math.Min(3, m)); }
                     else if (k == "muted") Audio.Muted = v == "1";
@@ -468,8 +474,28 @@ namespace TractatusVN
             if (beat != null && beat.Kind == BeatKind.Text && pages != null && pageIdx < pages.Count)
             {
                 float speed = Speeds[speedIdx] * (beat.IsBook ? 1f : 0.8f);
-                if (reveal < pages[pageIdx].Chars) reveal += speed * dt;
+                // a recorded page reveals in step with the voice (unless text speed is Instant)
+                if (voiceRate > 0 && speedIdx < 3) speed = voiceRate;
+                if (reveal < pages[pageIdx].Chars + 10) reveal += speed * dt;   // +10: let the soft edge finish fading in
             }
+
+            // voice-over: read each new page once; stop when the text goes away
+            Beat speak = beat != null && beat.Kind == BeatKind.Text && pages != null && pageIdx < pages.Count
+                         && screen == Screen.Game && !testMode ? beat : null;
+            if (speak != spokenBeat || (speak != null && pageIdx != spokenPage))
+            {
+                spokenBeat = speak; spokenPage = pageIdx;
+                voiceRate = 0;
+                if (speak == null) Voice.Stop();
+                else
+                {
+                    string num = speak.IsBook && pageIdx == 0 && speak.Speaker != "PREFACE" ? speak.Speaker : null;
+                    float secs = Voice.Say(PageText(pages[pageIdx]), num, speak.IsBook);
+                    if (secs > 0.5f) voiceRate = pages[pageIdx].Chars / (secs * 0.92f);
+                }
+            }
+
+            if (!testMode) Audio.Ducked = Voice.Playing;
 
             if (chapterFade < 1)
             {
@@ -875,10 +901,45 @@ namespace TractatusVN
             else PaintTextBox(g, beat, false);
         }
 
+        /// <summary>Write every page that can be voiced as "key TAB a|b TAB text", for tools/make_voice.ps1.</summary>
+        public static void VoiceList(string path)
+        {
+            var g = Graphics.FromImage(new Bitmap(8, 8));
+            var sb = new StringBuilder();
+            var seen = new HashSet<string>();
+            Action<IList<string>, bool, string> add = (paras, isBook, num) =>
+            {
+                var pages = TextLayout.Paginate(g, paras, !isBook, 1050, 184);
+                for (int i = 0; i < pages.Count; i++)
+                {
+                    string text = PageText(pages[i]);
+                    string key = Voice.Key(text);
+                    if (key == null || !seen.Add(key)) continue;
+                    string say = Voice.Clean((i == 0 && num != null ? num + ". " : "") + text);
+                    sb.Append(key).Append('\t').Append(isBook ? 'b' : 'a').Append('\t').Append(say).Append('\n');
+                }
+            };
+            var anton = new List<string[]> { Script.Intro, Script.AfterPreface, Script.LadderIntro, Script.LadderHold,
+                                              Script.LadderThrown(1f), Script.LadderThrown(0.5f), Script.LadderThrown(0f) };
+            anton.AddRange(Script.After.Values);
+            foreach (string[] lines in anton) foreach (string line in lines) add(Anton(line).Paras, false, null);
+            add(Book.Preface, true, null);
+            foreach (Prop p in Book.Props) add(p.Paras, true, p.Num);
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        static string PageText(Page p)
+        {
+            var sb = new StringBuilder();
+            foreach (Line l in p.Lines) { for (int i = 0; i < l.Items.Count; i++) { if (i > 0 && l.Items[i].Space) sb.Append(' '); sb.Append(l.Items[i].Text); } sb.Append(' '); }
+            return sb.ToString();
+        }
+
         void ToggleMute()
         {
             if (!Audio.Available) return;
             Audio.Muted = !Audio.Muted;
+            if (Audio.Muted) Voice.Stop(); else spokenBeat = null;   // unmuting re-reads the page
             if (!Audio.Muted) Audio.Play(Sfx.Choose);
             Save();
         }
@@ -928,7 +989,7 @@ namespace TractatusVN
             Txt(g,name, fName, Color.FromArgb(250, 244, 232), plate.X + 18, plate.Y + 8);
 
             Page pg = pages[Math.Min(pageIdx, pages.Count - 1)];
-            int budget = dim ? int.MaxValue : (int)reveal;
+            float budget = dim ? 1e9f : reveal;
             TextLayout.Draw(g, pg, 95, 506, budget, dim ? Color.FromArgb(140, 243, 238, 230) : Color.FromArgb(243, 238, 230), DrawFigure);
 
             if (!dim)
@@ -987,7 +1048,7 @@ namespace TractatusVN
             {
                 var box = new RectangleF(60, 478, 1160, 226);
                 FillRound(g, box, 14, A(Color.FromArgb(14, 16, 24), 0.87f * boxA));
-                TextLayout.Draw(g, silencePage, 95, 506, int.MaxValue, A(Color.FromArgb(243, 238, 230), boxA), DrawFigure);
+                TextLayout.Draw(g, silencePage, 95, 506, 1e9f, A(Color.FromArgb(243, 238, 230), boxA), DrawFigure);
             }
             if (dotsT < 2.2f)
             {
@@ -1069,7 +1130,8 @@ namespace TractatusVN
             float y = 210, x = 640 - 190;
             Button(g, new RectangleF(x, y, 380, 50), "Resume", fChoice, () => menuOpen = false, true); y += 62;
             Button(g, new RectangleF(x, y, 380, 50), "The tree of propositions", fChoice, OpenMap, !ladderThrown); y += 62;
-            Button(g, new RectangleF(x, y, 380, 50), "Text speed:  " + SpeedNames[speedIdx], fChoice, () => { speedIdx = (speedIdx + 1) % 4; Save(); }, true); y += 62;
+            Button(g, new RectangleF(x, y, 185, 50), "Text:  " + SpeedNames[speedIdx], fChoice, () => { speedIdx = (speedIdx + 1) % 4; Save(); }, true);
+            Button(g, new RectangleF(x + 195, y, 185, 50), "Voice:  " + Voice.ModeNames[Voice.Mode], fChoice, () => { Voice.Mode = (Voice.Mode + 1) % 3; spokenBeat = null; Save(); }, Voice.Available); y += 62;
             Button(g, new RectangleF(x, y, 185, 50), "Music:  " + Audio.LevelNames[Audio.MusicLevel], fChoice, () => { Audio.MusicLevel = (Audio.MusicLevel + 1) % 4; Save(); }, Audio.Available);
             Button(g, new RectangleF(x + 195, y, 185, 50), "Sound:  " + Audio.LevelNames[Audio.SfxLevel], fChoice, () => { Audio.SfxLevel = (Audio.SfxLevel + 1) % 4; Audio.Play(Sfx.Choose); Save(); }, Audio.Available); y += 62;
             Button(g, new RectangleF(x, y, 380, 50), "Fullscreen  (F11)", fChoice, ToggleFullscreen, true); y += 62;

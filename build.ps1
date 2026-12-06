@@ -17,7 +17,7 @@ New-Item -ItemType Directory -Force dist | Out-Null
     /out:dist\Tractatus.exe `
     /win32manifest:src\app.manifest `
     /resource:data\tractatus_en.txt,tractatus_en.txt `
-    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll "/r:$(Split-Path $csc)\WPF\System.Speech.dll" `
     src\*.cs
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 Get-Item dist\Tractatus.exe | Select-Object Name, Length, LastWriteTime

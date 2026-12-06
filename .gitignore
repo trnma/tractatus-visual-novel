@@ -10,3 +10,10 @@ __pycache__/
 # itch.io uploader and staging
 tools/butler/
 itch/
+
+tools/piper/
+tools/piper_dl/
+tools/voices/
+tools/ffmpeg/
+tools/ffmpeg_dl/
+voice_build/

@@ -23,6 +23,7 @@ namespace TractatusVN
         public static readonly float[] Levels = { 0f, 0.35f, 0.65f, 1f };
         public static readonly string[] LevelNames = { "Off", "Low", "Medium", "High" };
         public static int MusicLevel = 2, SfxLevel = 2;
+        public static volatile bool Ducked;   // music drops while the voice-over speaks
         public static bool Muted;   // master mute, faded in the mixer so it never clicks
 
         static volatile int targetChapter = -2;   // -2 untouched, -1 = silence
@@ -306,12 +307,13 @@ namespace TractatusVN
             int il, ir;
             float fl, fr;
             int ctl;
-            float master = 1;
+            float master = 1, duck = 1;
 
             public void Render(short[] buf, int frames)
             {
                 const double dt = 1.0 / SR;
-                float music = Levels[MusicLevel], sfxV = Levels[SfxLevel];
+                duck += ((Ducked ? 0.4f : 1f) - duck) * 0.2f;   // per buffer, about 0.2 s to settle
+                float music = Levels[MusicLevel] * duck, sfxV = Levels[SfxLevel];
                 for (int n = 0; n < frames; n++)
                 {
                     if (ctl-- <= 0) { Control(64 * dt); ctl = 63; }
